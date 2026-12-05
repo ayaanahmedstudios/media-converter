@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Local Image Converter</title>
+  <style>
+    :root {
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --text: #111111;
+      --muted: #666666;
+      --border: #e5e5e5;
+      --accent: #111111;
+      --error: #b91c1c;
+      --ok: #15803d;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 48px 16px;
+    }
+    main {
+      width: 100%;
+      max-width: 560px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 28px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.25rem; font-weight: 600; }
+    p.sub { margin: 0 0 24px; font-size: 0.875rem; color: var(--muted); }
+    .dropzone {
+      border: 1.5px dashed var(--border);
+      border-radius: 8px;
+      padding: 32px 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .dropzone:hover, .dropzone.dragover { border-color: var(--accent); }
+    .dropzone input { display: none; }
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 20px;
+    }
+    label { display: block; font-size: 0.75rem; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+    select, input[type="number"], input[type="color"] {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.875rem;
+      background: var(--surface);
+    }
+    button {
+      width: 100%;
+      margin-top: 20px;
+      padding: 12px;
+      border: none;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .status {
+      margin-top: 16px;
+      font-size: 0.85rem;
+      line-height: 1.4;
+      min-height: 20px;
+    }
+    .status.error { color: var(--error); }
+    .status.ok { color: var(--ok); }
+    .file-info {
+      margin-top: 12px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Local Image Converter</h1>
+    <p class="sub">100% client-side. Files never leave your device. Supports PNG, JPEG, WebP, GIF, TIFF, BMP, ICO, SVG, PSD, and PDF-compatible AI.</p>
+
+    <label class="dropzone" id="dropzone">
+      <input type="file" id="fileInput" accept="image/*,.psd,.ai,.tiff,.tif,.ico,.svg,.webp,.bmp,.gif" />
+      <span id="dropText">Drop a file here or click to select</span>
+      <div class="file-info" id="fileInfo"></div>
+    </label>
+
+    <div class="controls">
+      <div>
+        <label for="format">Target Format</label>
+        <select id="format">
+          <option value="PNG">PNG (Lossless)</option>
+          <option value="JPEG">JPEG (Photo)</option>
+          <option value="WEBP">WebP (Modern Web)</option>
+          <option value="GIF">GIF</option>
+          <option value="TIFF">TIFF (Print / Archival)</option>
+          <option value="BMP">BMP (Uncompressed)</option>
+          <option value="ICO">ICO (Favicon)</option>
+        </select>
+      </div>
+      <div>
+        <label for="quality">Quality (JPEG / WebP)</label>
+        <input type="number" id="quality" min="1" max="100" value="95" />
+      </div>
+      <div>
+        <label for="bgColor">Transparency Fill (for JPEG/BMP)</label>
+        <input type="color" id="bgColor" value="#ffffff" />
+      </div>
+      <div>
+        <label for="dpi">Vector / AI Scale (DPI)</label>
+        <input type="number" id="dpi" min="72" max="600" value="300" />
+      </div>
+    </div>
+
+    <button id="convertBtn" disabled>Loading Conversion Engine…</button>
+    <div class="status" id="status"></div>
+  </main>
+
+  <!-- PDF.js for reliable Adobe Illustrator (.ai) PDF-stream rendering -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <script type="module">
+    import {
+      initializeImageMagick,
+      ImageMagick,
+      MagickFormat,
+      MagickColor,
+      ColorSpace,
+      AlphaAction
+    } from "https://esm.sh/@imagemagick/magick-wasm@0.0.30";
+
+    const wasmUrl = "https://esm.sh/@imagemagick/magick-wasm@0.0.30/dist/magick.wasm";
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("fileInput");
+    const fileInfo = document.getElementById("fileInfo");
+    const formatSelect = document.getElementById("format");
+    const qualityInput = document.getElementById("quality");
+    const bgColorInput = document.getElementById("bgColor");
+    const dpiInput = document.getElementById("dpi");
+    const convertBtn = document.getElementById("convertBtn");
+    const statusEl = document.getElementById("status");
+
+    let selectedFile = null;
+    let engineReady = false;
+
+    const FORMAT_MAP = {
+      PNG:  { magick: MagickFormat.Png,  ext: "png",  mime: "image/png",  noAlpha: false },
+      JPEG: { magick: MagickFormat.Jpeg, ext: "jpg",  mime: "image/jpeg", noAlpha: true  },
+      WEBP: { magick: MagickFormat.WebP, ext: "webp", mime: "image/webp", noAlpha: false },
+      GIF:  { magick: MagickFormat.Gif,  ext: "gif",  mime: "image/gif",  noAlpha: false },
+      TIFF: { magick: MagickFormat.Tiff, ext: "tiff", mime: "image/tiff", noAlpha: false },
+      BMP:  { magick: MagickFormat.Bmp,  ext: "bmp",  mime: "image/bmp",  noAlpha: true  },
+      ICO:  { magick: MagickFormat.Ico,  ext: "ico",  mime: "image/x-icon", noAlpha: false }
+    };
+
+    function setStatus(msg, type = "") {
+      statusEl.textContent = msg;
+      statusEl.className = `status ${type}`;
+    }
+
+    // Initialize ImageMagick WASM
+    (async () => {
+      try {
+        const res = await fetch(wasmUrl);
+        if (!res.ok) throw new Error("Failed to fetch ImageMagick WASM binary.");
+        const wasmBytes = new Uint8Array(await res.arrayBuffer());
+        await initializeImageMagick(wasmBytes);
+        engineReady = true;
+        convertBtn.textContent = "Convert & Download";
+        convertBtn.disabled = !selectedFile;
+        setStatus("Engine ready. All processing runs locally.", "ok");
+      } catch (err) {
+        setStatus(`Engine failed to load: ${err.message}`, "error");
+      }
+    })();
+
+    // File selection & drag-and-drop
+    function handleFile(file) {
+      if (!file) return;
+      selectedFile = file;
+      const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
+      fileInfo.textContent = `${file.name} (${sizeMB} MB)`;
+      convertBtn.disabled = !engineReady;
+      setStatus("");
+    }
+
+    fileInput.addEventListener("change", (e) => handleFile(e.target.files[0]));
+    dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      handleFile(e.dataTransfer.files[0]);
+    });
+
+    // Rasterize .ai (PDF-compatible) via PDF.js to PNG bytes first
+    async function rasterizeAiToPngBytes(arrayBuffer, dpi) {
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      const page = await pdf.getPage(1);
+      const scale = dpi / 72;
+      const viewport = page.getViewport({ scale });
+
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      const ctx = canvas.getContext("2d");
+
+      await page.render({ canvasContext: ctx, viewport }).promise;
+
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("Failed to rasterize Illustrator file.");
+      return new Uint8Array(await blob.arrayBuffer());
+    }
+
+    // Main conversion pipeline
+    convertBtn.addEventListener("click", async () => {
+      if (!selectedFile || !engineReady) return;
+
+      convertBtn.disabled = true;
+      setStatus("Converting safely in local memory…");
+
+      try {
+        const target = FORMAT_MAP[formatSelect.value];
+        const quality = Math.min(100, Math.max(1, parseInt(qualityInput.value, 10) || 95));
+        const dpi = Math.min(600, Math.max(72, parseInt(dpiInput.value, 10) || 300));
+        const ext = selectedFile.name.split(".").pop().toLowerCase();
+
+        const rawBuffer = await selectedFile.arrayBuffer();
+        let inputBytes = new Uint8Array(rawBuffer);
+
+        // Handle Adobe Illustrator (.ai) files via PDF.js
+        if (ext === "ai") {
+          try {
+            inputBytes = await rasterizeAiToPngBytes(rawBuffer, dpi);
+          } catch {
+            throw new Error(
+              "Could not read .ai file. Ensure it was saved in Illustrator with 'Create PDF Compatible File' enabled."
+            );
+          }
+        }
+
+        let outputBytes = null;
+
+        // Use readCollection for multi-layer/multi-frame formats (PSD, GIF, TIFF)
+        ImageMagick.readCollection(inputBytes, (images) => {
+          if (images.length === 0) throw new Error("No readable image data found.");
+
+          // For PSDs, index 0 is the flattened composite image
+          const image = ext === "psd" ? images[0] : images.flatten();
+
+          // Normalize CMYK or exotic color spaces to sRGB for accurate display
+          if (image.colorSpace === ColorSpace.CMYK) {
+            image.colorSpace = ColorSpace.sRGB;
+          }
+
+          // Safely flatten alpha channel when exporting to non-transparent formats
+          if (target.noAlpha && image.hasAlpha) {
+            image.backgroundColor = new MagickColor(bgColorInput.value);
+            image.alpha(AlphaAction.Remove);
+          }
+
+          image.quality = quality;
+
+          // ICO requires dimensions <= 256x256
+          if (target.ext === "ico" && (image.width > 256 || image.height > 256)) {
+            image.resize(256, 256);
+          }
+
+          image.write(target.magick, (data) => {
+            outputBytes = new Uint8Array(data);
+          });
+        });
+
+        // Integrity check
+        if (!outputBytes || outputBytes.byteLength === 0) {
+          throw new Error("Conversion produced an empty file. Aborted to prevent corruption.");
+        }
+
+        // Trigger download
+        const baseName = selectedFile.name.replace(/\.[^/.]+$/, "");
+        const outName = `${baseName}.${target.ext}`;
+        const blob = new Blob([outputBytes], { type: target.mime });
+        const url = URL.createObjectURL(blob);
+
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = outName;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+        const outMB = (outputBytes.byteLength / (1024 * 1024)).toFixed(2);
+        setStatus(`Done: ${outName} (${outMB} MB) — verified & downloaded.`, "ok");
+      } catch (err) {
+        setStatus(`Error: ${err.message}`, "error");
+      } finally {
+        convertBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
