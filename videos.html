@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Convert Video</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0a0a;
+      --subtle: #141414;
+      --bar: #1a1a1a;
+      --border: #262626;
+      --border-hover: #404040;
+      --text: #f5f5f5;
+      --muted: #8a8a8a;
+      --btn-bg: #f5f5f5;
+      --btn-text: #0a0a0a;
+      --err: #f87171;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    body {
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    body.drag::after {
+      content: "";
+      position: fixed;
+      inset: 12px;
+      border: 1.5px dashed var(--text);
+      border-radius: 12px;
+      background: rgba(10, 10, 10, 0.72);
+      pointer-events: none;
+      z-index: 10;
+    }
+    main {
+      width: 100%;
+      max-width: 380px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .drop {
+      height: 216px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--subtle);
+      display: flex;
+      flex-direction: column;
+      cursor: pointer;
+      overflow: hidden;
+      transition: border-color 0.15s;
+    }
+    .drop:hover { border-color: var(--border-hover); }
+    .drop input { display: none; }
+    .prompt {
+      margin: auto;
+      font-size: 0.875rem;
+      color: var(--muted);
+      user-select: none;
+    }
+    .drop.loaded .prompt { display: none; }
+    .preview {
+      display: none;
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .drop.loaded .preview { display: flex; }
+    .preview video {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      border-radius: 4px;
+    }
+    .ext-tag {
+      display: none;
+      font-size: 0.85rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      padding: 8px 14px;
+      background: var(--bar);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    .filebar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      background: var(--bar);
+      border-top: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .drop.loaded .filebar { display: flex; }
+    .filename {
+      font-size: 0.75rem;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .clear {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: var(--subtle);
+      color: var(--text);
+      font-size: 0.85rem;
+      line-height: 1;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .clear:hover { border-color: var(--border-hover); }
+    .row {
+      display: grid;
+      grid-template-columns: 110px 1fr;
+      gap: 8px;
+    }
+    select, button.go {
+      height: 40px;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      font-family: inherit;
+    }
+    select {
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      background: var(--subtle);
+      color: var(--text);
+      cursor: pointer;
+      outline: none;
+    }
+    select:focus { border-color: var(--border-hover); }
+    button.go {
+      border: none;
+      background: var(--btn-bg);
+      color: var(--btn-text);
+      font-weight: 500;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    button.go:hover:not(:disabled) { opacity: 0.88; }
+    button.go:disabled { opacity: 0.25; cursor: not-allowed; }
+    details {
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+    }
+    summary {
+      font-size: 0.8rem;
+      color: var(--muted);
+      cursor: pointer;
+      user-select: none;
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    summary::-webkit-details-marker { display: none; }
+    summary::after { content: "+"; font-size: 0.9rem; }
+    details[open] summary::after { content: "−"; }
+    .opts {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding-top: 14px;
+    }
+    .opt {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .opt select { height: 28px; font-size: 0.8rem; padding: 0 8px; }
+    .opt input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--text);
+      cursor: pointer;
+    }
+    .msg {
+      font-size: 0.8rem;
+      color: var(--muted);
+      text-align: center;
+      min-height: 18px;
+      word-break: break-word;
+    }
+    .msg.err { color: var(--err); }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="drop" id="drop">
+      <input type="file" id="file" accept="video/*,.mkv,.avi,.mov,.flv,.wmv,.webm,.m4v,.ts" />
+      <span class="prompt">Drop or select video</span>
+      <div class="preview">
+        <video id="vid" muted playsinline></video>
+        <span class="ext-tag" id="tag"></span>
+      </div>
+      <div class="filebar">
+        <span class="filename" id="fname"></span>
+        <button type="button" class="clear" id="clear">×</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <select id="fmt">
+        <option value="mp4">MP4</option>
+        <option value="webm">WEBM</option>
+        <option value="mov">MOV</option>
+        <option value="mkv">MKV</option>
+        <option value="gif">GIF</option>
+        <option value="mp3">MP3</option>
+        <option value="wav">WAV</option>
+      </select>
+      <button type="button" class="go" id="go" disabled>Loading…</button>
+    </div>
+
+    <details>
+      <summary>Options</summary>
+      <div class="opts">
+        <label class="opt">
+          <span>Quality</span>
+          <select id="qual">
+            <option value="18">High</option>
+            <option value="23" selected>Balanced</option>
+            <option value="28">Small file</option>
+          </select>
+        </label>
+        <label class="opt">
+          <span>Resolution</span>
+          <select id="res">
+            <option value="">Original</option>
+            <option value="1080">1080p</option>
+            <option value="720">720p</option>
+            <option value="480">480p</option>
+          </select>
+        </label>
+        <label class="opt">
+          <span>Remove audio</span>
+          <input type="checkbox" id="mute" />
+        </label>
+      </div>
+    </details>
+
+    <div class="msg" id="msg"></div>
+  </main>
+
+  <script type="module">
+    import { FFmpeg } from "https://esm.sh/@ffmpeg/ffmpeg@0.12.10";
+    import { fetchFile, toBlobURL } from "https://esm.sh/@ffmpeg/util@0.12.1";
+
+    const CORE = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm";
+
+    const MIME = {
+      mp4: "video/mp4",
+      webm: "video/webm",
+      mov: "video/quicktime",
+      mkv: "video/x-matroska",
+      gif: "image/gif",
+      mp3: "audio/mpeg",
+      wav: "audio/wav"
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const drop = $("drop"), fileIn = $("file"), vidEl = $("vid"), tag = $("tag"),
+          clearBtn = $("clear"), fname = $("fname"), fmt = $("fmt"), go = $("go"),
+          qual = $("qual"), res = $("res"), mute = $("mute"), msg = $("msg");
+
+    const ffmpeg = new FFmpeg();
+    let file = null, ext = "", url = null, ready = false, busy = false, drag = 0;
+
+    const say = (t = "", err = false) => {
+      msg.textContent = t;
+      msg.className = err ? "msg err" : "msg";
+    };
+
+    const sync = () => {
+      go.disabled = !ready || !file || busy;
+      go.textContent = !ready ? "Loading…" : busy ? "Converting…" : "Convert";
+    };
+
+    ffmpeg.on("progress", ({ progress }) => {
+      if (busy) {
+        const pct = Math.min(99, Math.max(0, Math.round(progress * 100)));
+        say(`Converting… ${pct}%`);
+      }
+    });
+
+    (async () => {
+      try {
+        await ffmpeg.load({
+          coreURL: await toBlobURL(`${CORE}/ffmpeg-core.js`, "text/javascript"),
+          wasmURL: await toBlobURL(`${CORE}/ffmpeg-core.wasm`, "application/wasm")
+        });
+        ready = true;
+        sync();
+      } catch {
+        say("Failed to load engine", true);
+      }
+    })();
+
+    const load = (f) => {
+      if (!f) return;
+      if (url) URL.revokeObjectURL(url);
+      file = f;
+      ext = (f.name.split(".").pop() || "").toLowerCase();
+      fname.textContent = f.name;
+      drop.classList.add("loaded");
+      say();
+
+      if (["mp4", "webm", "mov", "m4v", "ogg"].includes(ext)) {
+        url = URL.createObjectURL(f);
+        vidEl.src = url;
+        vidEl.style.display = "block";
+        tag.style.display = "none";
+        vidEl.onerror = () => {
+          vidEl.style.display = "none";
+          tag.textContent = `.${ext.toUpperCase() || "VIDEO"}`;
+          tag.style.display = "inline-block";
+        };
+      } else {
+        vidEl.removeAttribute("src");
+        vidEl.style.display = "none";
+        tag.textContent = `.${ext.toUpperCase() || "VIDEO"}`;
+        tag.style.display = "inline-block";
+      }
+
+      if (ext === "mp4" && fmt.value === "mp4") fmt.value = "webm";
+      else if (ext === "webm" && fmt.value === "webm") fmt.value = "mp4";
+      sync();
+    };
+
+    const reset = (e) => {
+      if (e) e.stopPropagation();
+      if (url) URL.revokeObjectURL(url);
+      file = null; ext = ""; url = null;
+      fileIn.value = "";
+      vidEl.removeAttribute("src");
+      fname.textContent = "";
+      drop.classList.remove("loaded");
+      say();
+      sync();
+    };
+
+    drop.addEventListener("click", () => fileIn.click());
+    clearBtn.addEventListener("click", reset);
+    fileIn.addEventListener("change", (e) => load(e.target.files[0]));
+
+    window.addEventListener("dragenter", (e) => { e.preventDefault(); if (++drag === 1) document.body.classList.add("drag"); });
+    window.addEventListener("dragover", (e) => e.preventDefault());
+    window.addEventListener("dragleave", () => { if (--drag <= 0) { drag = 0; document.body.classList.remove("drag"); } });
+    window.addEventListener("drop", (e) => {
+      e.preventDefault(); drag = 0; document.body.classList.remove("drag");
+      if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]);
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && file && !busy) reset();
+      if (e.key === "Enter" && !go.disabled) go.click();
+    });
+
+    go.addEventListener("click", async () => {
+      if (!file || !ready || busy) return;
+      busy = true;
+      say("Starting…");
+      sync();
+
+      const target = fmt.value;
+      const inName = `in.${ext || "mp4"}`;
+      const outName = `out.${target}`;
+      const crf = qual.value;
+      const height = res.value;
+      const noAudio = mute.checked;
+
+      try {
+        await ffmpeg.writeFile(inName, await fetchFile(file));
+
+        const args = ["-i", inName];
+
+        if (target === "mp3") {
+          args.push("-vn", "-c:a", "libmp3lame", "-q:a", "2");
+        } else if (target === "wav") {
+          args.push("-vn", "-c:a", "pcm_s16le");
+        } else if (target === "gif") {
+          const w = height ? Math.round((parseInt(height, 10) * 16) / 9) : 480;
+          args.push("-vf", `fps=15,scale=${w}:-1:flags=lanczos`, "-loop", "0");
+        } else {
+          if (height) args.push("-vf", `scale=-2:${height}`);
+          if (target === "webm") {
+            args.push("-c:v", "libvpx", "-crf", crf, "-b:v", "0");
+            args.push(noAudio ? "-an" : "-c:a", ...(noAudio ? [] : ["libvorbis"]));
+          } else {
+            args.push("-c:v", "libx264", "-preset", "veryfast", "-crf", crf, "-pix_fmt", "yuv420p");
+            args.push(noAudio ? "-an" : "-c:a", ...(noAudio ? [] : ["aac", "-b:a", "192k"]));
+            if (target === "mp4" || target === "mov") args.push("-movflags", "+faststart");
+          }
+        }
+
+        args.push(outName);
+
+        const code = await ffmpeg.exec(args);
+        if (code !== 0) throw new Error("Conversion failed");
+
+        const data = await ffmpeg.readFile(outName);
+        if (!data || !data.byteLength) throw new Error("Empty output file");
+
+        const dlName = `${file.name.replace(/\.[^/.]+$/, "")}.${target}`;
+        const dlUrl = URL.createObjectURL(new Blob([data.buffer], { type: MIME[target] }));
+        const a = document.createElement("a");
+        a.href = dlUrl;
+        a.download = dlName;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(dlUrl), 5000);
+        say(`Saved ${dlName}`);
+      } catch (e) {
+        say(e.message || "Conversion failed", true);
+      } finally {
+        await ffmpeg.deleteFile(inName).catch(() => {});
+        await ffmpeg.deleteFile(outName).catch(() => {});
+        busy = false;
+        sync();
+      }
+    });
+  </script>
+</body>
+</html>
